@@ -1393,6 +1393,8 @@ async def generate_text_core(
         doc_id = await upload_document_to_gemini(file_content, filename=filename, mime_type=file_mime_type)
         if doc_id:
             file_data = build_attachment_file_data(doc_id, filename=filename, mime_type=file_mime_type)
+        elif model_name == "gemini-4-neon":
+            raise WebModelError("Could not attach the conversation transcript to the Neon request.", 502, "transcript_upload_failed")
         else:
             print_sys("⚠️ Предупреждение: Не удалось прикрепить transcript-файл истории. Генерация продолжится без него.")
 
@@ -2315,7 +2317,7 @@ def build_conversation_transcript(chat_history, latest_user_text="", prefill_tex
     return "\n".join(lines).rstrip() + "\n"
 
 
-def build_roleplay_safe_prompt(enable_google_search=False, latest_user_text="", prefill_text=""):
+def build_roleplay_safe_prompt(enable_google_search=False, latest_user_text="", prefill_text="", model_name=""):
     prompt = (
         "Use the attached text transcript as the complete conversation context for a fictional chat. "
         "Continue as the assistant character defined by that transcript. "
@@ -2325,8 +2327,9 @@ def build_roleplay_safe_prompt(enable_google_search=False, latest_user_text="", 
         "When scene metadata needs a date or time, invent an in-world value that fits the fictional setting. "
         "Reply in plain text only and do not mention the attached file."
     )
-    if latest_user_text:
-        latest_user_prompt = truncate_prompt_excerpt(latest_user_text, limit=12000)
+    repeat_limit = 12000
+    if latest_user_text and (model_name != "gemini-4-neon" or len(latest_user_text) <= repeat_limit):
+        latest_user_prompt = truncate_prompt_excerpt(latest_user_text, limit=repeat_limit)
         prompt += (
             " The active user message is repeated here for routing; if this repeat is abbreviated, "
             "use the full marked version in the attached transcript:\n"
@@ -2385,6 +2388,7 @@ async def handle_gemini_text_generation(request: Request, data, requested_model,
         "latest_user_preview": latest_user_text[:1000],
     }, max_len=4000)
     safe_prompt = build_roleplay_safe_prompt(
+        model_name=requested_model,
         enable_google_search=has_google_search_tool(data),
         latest_user_text=latest_user_text,
         prefill_text=prefill_text,
@@ -2711,6 +2715,7 @@ async def chat_completions(request: Request):
             "latest_user_preview": latest_user_text[:1000],
         }, max_len=4000)
         safe_prompt = build_roleplay_safe_prompt(
+            model_name=effective_model,
             latest_user_text=latest_user_text,
             prefill_text=prefill_text,
         )
