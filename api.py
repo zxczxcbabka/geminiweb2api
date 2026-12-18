@@ -734,11 +734,16 @@ def parse_web_model_catalog(response_text):
                 if len(entry) <= i or not isinstance(entry[i], str):
                     continue
                 label = entry[i].strip().lower()
-                if re.fullmatch(r"(?:gemini[ -]+)?\d+(?:\.\d+)?[ -]+[a-z][a-z0-9]*(?:[ -]+[a-z0-9]+)*", label):
-                    model_name = re.sub(r" +", "-", label)
+                if (re.fullmatch(r"(?:gemini[ -]+)?\d+(?:\.\d+)?[ -]+[a-z][a-z0-9]*(?:[ -]+[a-z0-9]+)*", label)
+                        or re.fullmatch(r"(?:gemini[ -]+)?(?:helium|neon|hydrogen)", label)):
+                    model_name = re.sub(r"[ -]+", "-", label)
                     if not model_name.startswith("gemini-"):
                         model_name = f"gemini-{model_name}"
                     models[model_name] = WebTextModel(entry[0], model_type, capacity, capacity_field)
+                    if model_name in ("gemini-helium", "gemini-neon", "gemini-hydrogen"):
+                        models.setdefault(model_name.replace("gemini-", "gemini-4-", 1), models[model_name])
+                    if re.fullmatch(r"gemini-\d+(?:\.\d+)?-helium", model_name):
+                        models.setdefault("gemini-helium", models[model_name])
                     break
         return models
     return None
@@ -1500,10 +1505,27 @@ async def generate_text_core(
                                 if not isinstance(item, list) or len(item) < 3 or item[0] != "wrb.fr" or not item[2]:
                                     continue
                                 inner_data = json.loads(item[2])
+                                if (
+                                    model_name == "gemini-4-neon"
+                                    and isinstance(inner_data, list)
+                                    and len(inner_data) > 31
+                                    and (
+                                        inner_data[31] is True
+                                        or (type(inner_data[31]) is int and inner_data[31] == 1)
+                                    )
+                                ):
+                                    # Gemini can return a failure reply in a text candidate under HTTP 200.
+                                    raise WebModelError(
+                                        "Gemini Web reported a generation failure for Neon.",
+                                        502,
+                                        "upstream_generation_failed",
+                                    )
                                 recovery_chat_id = recovery_chat_id or find_string_with_prefix(inner_data, "c_")
                                 extracted = extract_stream_candidate_text(inner_data)
                                 if extracted:
                                     full_text = extracted
+                    except WebModelError:
+                        raise
                     except Exception as e:
                         print_debug(f"{request_debug_id} stream parse exception #{raw_line_count}", repr(e))
                         continue
