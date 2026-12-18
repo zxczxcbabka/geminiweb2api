@@ -307,7 +307,7 @@ This project is **for educational purposes only**. It uses reverse engineering o
 
 ## 🤖 Models
 
-The proxy reads the Gemini Web model catalog for the signed-in account. Refresh the model list in SillyTavern after starting the proxy and select `gemini-4-neon` or `gemini-4-hydrogen`. Both models support the OpenAI-compatible and Gemini-compatible APIs, including SSE streaming.
+The proxy reads the Gemini Web model catalog for the signed-in account. Refresh the model list in SillyTavern after starting the proxy and select an available model. Short catalog names such as Helium and Neon are exposed as `gemini-helium` and `gemini-neon`, with `gemini-4-` aliases for compatibility. Text models support the OpenAI-compatible and Gemini-compatible APIs, including SSE streaming; availability depends on the signed-in account.
 
 ### Available Models
 
