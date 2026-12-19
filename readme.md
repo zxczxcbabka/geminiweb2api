@@ -313,6 +313,7 @@ The proxy reads the Gemini Web model catalog for the signed-in account. Refresh 
 
 | ID | Description | Subscription |
 |----|-------------|--------------|
+| `gemini-helium` | Fast text model. Also available as `gemini-4-helium`. | As available in Gemini Web |
 | `gemini-4-hydrogen` | Fast text model. | As available in Gemini Web |
 | `gemini-4-neon` | Text model for deeper analysis. | As available in Gemini Web |
 | `gemini-3.5-flash` | Basic, very fast text model. | No |

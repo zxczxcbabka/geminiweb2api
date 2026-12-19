@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import Optional
 import httpx
 import json
 import re
@@ -94,7 +95,7 @@ ACTIVE_TURN_METADATA_MARKER = "GEMINIWEB2API_ACTIVE_TURN_METADATA"
 @dataclass(frozen=True)
 class WebTextModel:
     mode_id: str
-    model_type: int
+    model_type: Optional[int]
     capacity: int = 2
     capacity_field: int = 12
 
@@ -702,6 +703,21 @@ def extract_batch_response_payloads(response_text, rpc_id=None):
     return payloads
 
 
+def get_helium_catalog_name(entry):
+    # A standalone Helium label can coexist with an older name in the usual label field.
+    for label in entry:
+        if not isinstance(label, str):
+            continue
+        match = re.fullmatch(
+            r"(?:gemini[\s_-]+)?(?:(\d+(?:\.\d+)?)[\s_-]+)?helium",
+            label.strip(), re.IGNORECASE,
+        )
+        if match:
+            version = match.group(1)
+            return f"gemini-{version}-helium" if version else "gemini-helium"
+    return None
+
+
 def parse_web_model_catalog(response_text):
     # GetUserStatus carries the model list and the session's capacity flags.
     for payload in extract_batch_response_payloads(response_text, MODEL_CATALOG_RPC):
@@ -720,14 +736,22 @@ def parse_web_model_catalog(response_text):
             capacity = 2 if 8 in tier_flags or 19 in capabilities else 1
 
         models = {}
+        helium_model = None
         for entry in payload[15]:
-            if not isinstance(entry, list) or not entry or not isinstance(entry[0], str):
+            if not isinstance(entry, list) or not entry or not isinstance(entry[0], str) or not entry[0]:
                 continue
             model_type = next(
                 (entry[i] for i in (17, 9) if len(entry) > i and type(entry[i]) is int),
                 None,
             )
-            if not entry[0] or model_type is None:
+            model = WebTextModel(entry[0], model_type, capacity, capacity_field)
+            helium_name = get_helium_catalog_name(entry)
+            if helium_name:
+                # The mode ID selects Helium even when the catalog omits the model type.
+                models[helium_name] = model
+                helium_model = model
+                continue
+            if model_type is None:
                 continue
             # The versioned label may live in a different field from the localized picker title.
             for i in (19, 12, 11, 2, 1, 10):
@@ -735,16 +759,17 @@ def parse_web_model_catalog(response_text):
                     continue
                 label = entry[i].strip().lower()
                 if (re.fullmatch(r"(?:gemini[ -]+)?\d+(?:\.\d+)?[ -]+[a-z][a-z0-9]*(?:[ -]+[a-z0-9]+)*", label)
-                        or re.fullmatch(r"(?:gemini[ -]+)?(?:helium|neon|hydrogen)", label)):
+                        or re.fullmatch(r"(?:gemini[ -]+)?(?:neon|hydrogen)", label)):
                     model_name = re.sub(r"[ -]+", "-", label)
                     if not model_name.startswith("gemini-"):
                         model_name = f"gemini-{model_name}"
-                    models[model_name] = WebTextModel(entry[0], model_type, capacity, capacity_field)
-                    if model_name in ("gemini-helium", "gemini-neon", "gemini-hydrogen"):
-                        models.setdefault(model_name.replace("gemini-", "gemini-4-", 1), models[model_name])
-                    if re.fullmatch(r"gemini-\d+(?:\.\d+)?-helium", model_name):
-                        models.setdefault("gemini-helium", models[model_name])
+                    models[model_name] = model
+                    if model_name in ("gemini-neon", "gemini-hydrogen"):
+                        models.setdefault(model_name.replace("gemini-", "gemini-4-", 1), model)
                     break
+        if helium_model:
+            helium_model = models.get("gemini-helium") or models.get("gemini-4-helium") or helium_model
+            models["gemini-helium"] = models["gemini-4-helium"] = helium_model
         return models
     return None
 
@@ -758,10 +783,11 @@ async def get_web_model_catalog(snlm0e, browser_context):
         params = {
             "rpcids": MODEL_CATALOG_RPC, "source-path": "/app", "rt": "c",
             "_reqid": next_stream_generate_reqid(),
-            "hl": browser_context.get("hl") or get_default_browser_hl(),
+            "hl": "en",  # Catalog aliases are derived from English labels.
         }
         params.update({key: browser_context[key] for key in ("bl", "f.sid") if browser_context.get(key)})
         headers = {
+            "Accept-Language": "en",
             "Origin": GEMINI_ORIGIN,
             "Referer": f"{GEMINI_ORIGIN}/",
             "x-goog-ext-525001261-jspb": json.dumps(
